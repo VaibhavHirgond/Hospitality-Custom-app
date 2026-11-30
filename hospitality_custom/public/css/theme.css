@@ -1,0 +1,131 @@
+:root {
+  --q-purple: #453D89;
+  --q-magenta: #C8499A;
+  --q-gradient: linear-gradient(105deg, #453D89, #C8499A);
+  --q-purple-50: #f3f1fa;
+  --q-purple-100: #e5e0f4;
+  --q-purple-900: #332b66;
+  --q-dark-purple-50: #2c254f;
+  --q-dark-purple-100: #3d3368;
+  --q-dark-purple-900: #efe8f8;
+  --color-brand-50: var(--q-purple-50);
+  --color-brand-100: var(--q-purple-100);
+  --color-brand-600: var(--q-purple);
+  --color-brand-700: var(--q-magenta);
+  --color-brand-900: var(--q-purple-900);
+}
+
+.dark {
+  --color-brand-50: var(--q-dark-purple-50);
+  --color-brand-100: var(--q-dark-purple-100);
+  --color-brand-600: var(--q-magenta);
+  --color-brand-700: var(--q-magenta);
+  --color-brand-900: var(--q-dark-purple-900);
+}
+
+:root #root [style*="--color-brand-600"] {
+  --color-brand-50: var(--q-purple-50) !important;
+  --color-brand-100: var(--q-purple-100) !important;
+  --color-brand-600: var(--q-purple) !important;
+  --color-brand-700: var(--q-magenta) !important;
+  --color-brand-900: var(--q-purple-900) !important;
+}
+
+.dark #root [style*="--color-brand-600"] {
+  --color-brand-50: var(--q-dark-purple-50) !important;
+  --color-brand-100: var(--q-dark-purple-100) !important;
+  --color-brand-600: var(--q-magenta) !important;
+  --color-brand-700: var(--q-magenta) !important;
+  --color-brand-900: var(--q-dark-purple-900) !important;
+}
+
+.bg-brand-600,
+.bg-brand-700,
+.hover\:bg-brand-700:hover {
+  background-color: transparent;
+  background-image: var(--q-gradient);
+  color: #fff;
+}
+
+.bg-\[\#1C3F38\] {
+  background-color: var(--q-purple);
+  background-image: none;
+}
+
+.bg-\[\#1E7B4F\] {
+  background-color: transparent;
+  background-image: var(--q-gradient);
+  color: #fff;
+}
+
+.text-\[\#1C3F38\] {
+  color: var(--q-purple);
+}
+
+.text-\[\#1E7B4F\],
+.hover\:text-\[\#00613a\]:hover {
+  color: var(--q-magenta);
+}
+
+a:has(> img[src*="kamra-mark.svg"]) {
+  position: relative;
+}
+
+a:has(> img[src*="kamra-mark.svg"]) > img[src*="kamra-mark.svg"] {
+  opacity: 0;
+  width: 184px;
+  height: 44px;
+}
+
+a:has(> img[src*="kamra-mark.svg"])::before {
+  content: "";
+  position: absolute;
+  left: 4px;
+  top: 50%;
+  width: 184px;
+  height: 44px;
+  transform: translateY(-50%);
+  background: var(--q-wordmark-url) center / contain no-repeat;
+}
+
+a:has(> img[src*="kamra-mark.svg"]) > span.text-lg,
+a:has(> img[src*="kamra-mark.svg"]) > span > span.text-brand-600 {
+  display: none;
+}
+
+div:has(> img[src*="kamra-mark.svg"].size-16) {
+  position: relative;
+  width: 268px;
+  height: 64px;
+  margin-left: auto;
+  margin-right: auto;
+}
+
+div:has(> img[src*="kamra-mark.svg"].size-16) > img[src*="kamra-mark.svg"] {
+  opacity: 0;
+  width: 268px;
+  height: 64px;
+}
+
+div:has(> img[src*="kamra-mark.svg"].size-16) > span {
+  display: none;
+}
+
+div:has(> img[src*="kamra-mark.svg"].size-16)::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: var(--q-wordmark-url) center / contain no-repeat;
+}
+
+header:has(> img[src*="kamra-mark.svg"].size-6)::before {
+  content: "";
+  width: 24px;
+  height: 24px;
+  flex: none;
+  background: var(--q-logo-url) center / contain no-repeat;
+}
+
+header:has(> img[src*="kamra-mark.svg"].size-6) > img[src*="kamra-mark.svg"] {
+  display: none;
+}

@@ -3,13 +3,17 @@ name = "hospitality_custom"
 authors = [
     { name = "Vaibhav Hirgond", email = "vaibhavhirgond2004@gmail.com"}
 ]
-description = "Customizations for Kamra PMS"
-requires-python = ">=3.14"
+description = "Quantumberg branding and integrations for Kamra PMS v2.8.3"
+requires-python = ">=3.14,<3.15"
 readme = "README.md"
+license = { file = "LICENSE" }
 dynamic = ["version"]
-dependencies = [
-    # "frappe~=16.0.0" # Installed and managed by bench.
-]
+dependencies = []
+
+[tool.bench.frappe-dependencies]
+frappe = ">=16.0.0-dev,<17.0.0"
+payments = ">=16.0.0,<17.0.0"
+kamra = ">=2.8.3,<2.9.0"
 
 [build-system]
 requires = ["flit_core >=3.4,<4"]

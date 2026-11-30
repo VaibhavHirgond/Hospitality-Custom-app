@@ -53,3 +53,12 @@ jspm_packages/
 
 # Aider AI Chat
 .aider*
+
+# Test and build output
+.ruff_cache/
+.pytest_cache/
+*.bundle.js
+*.bundle.css
+assets.json
+*.save
+*.un~
