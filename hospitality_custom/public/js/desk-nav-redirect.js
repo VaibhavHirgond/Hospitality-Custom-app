@@ -1,10 +1,22 @@
 (function () {
   if (window.__hospitalityDeskRedirectInstalled) return;
   window.__hospitalityDeskRedirectInstalled = true;
+  if (window.frappe && window.frappe.boot && window.frappe.boot.hospitality_custom_disabled) return;
 
   var TILE_SELECTOR = 'a.desktop-icon[data-id="Kamra"]';
-  var NEW_HREF = "/kamra";
+  var INTERNAL_BASE = "/kamra";
+  var DISPLAY_BASE = "/qdynamics-hospitality";
   var NEW_LABEL = "Hospitality";
+  var BATCH_LIMIT = 200;
+
+  function aliasEnabled() {
+    return !!(window.frappe && window.frappe.boot && window.frappe.boot.hospitality_url_alias_enabled);
+  }
+
+  function targetHref() {
+    if (aliasEnabled()) return DISPLAY_BASE;
+    return INTERNAL_BASE;
+  }
 
   function assetVersion() {
     var scripts = document.getElementsByTagName("script");
@@ -25,21 +37,25 @@
   }
 
   function applyTile(tile) {
-    if (!tile || tile.__qFixed) return;
-
-    tile.removeAttribute("target");
-    tile.setAttribute("href", NEW_HREF);
+    if (!tile) return;
+    var href = targetHref();
+    if (tile.getAttribute("href") !== href) {
+      tile.setAttribute("href", href);
+    }
+    if (tile.getAttribute("target")) {
+      tile.removeAttribute("target");
+    }
 
     var img = tile.querySelector("img.app-icon");
     if (img) {
-      img.setAttribute("src", NEW_ICON);
-      img.setAttribute("alt", NEW_LABEL);
+      if (img.getAttribute("src") !== NEW_ICON) img.setAttribute("src", NEW_ICON);
+      if (img.getAttribute("alt") !== NEW_LABEL) img.setAttribute("alt", NEW_LABEL);
     }
 
     var title = tile.querySelector(".icon-title");
     if (title) {
-      title.textContent = NEW_LABEL;
-      title.setAttribute("data-original-title", NEW_LABEL);
+      if (title.textContent !== NEW_LABEL) title.textContent = NEW_LABEL;
+      if (title.getAttribute("data-original-title") !== NEW_LABEL) title.setAttribute("data-original-title", NEW_LABEL);
     }
 
     tile.__qFixed = true;
@@ -72,7 +88,7 @@
 
     event.preventDefault();
     event.stopImmediatePropagation();
-    window.location.href = NEW_HREF;
+    window.location.href = targetHref();
   }
 
   var pending = [];
@@ -80,10 +96,15 @@
 
   function flush() {
     scheduled = false;
-    for (var i = 0; i < pending.length; i++) {
-      fixAdded(pending[i]);
+    var count = 0;
+    while (pending.length > 0 && count < BATCH_LIMIT) {
+      fixAdded(pending.shift());
+      count += 1;
     }
-    pending = [];
+    if (pending.length > 0) {
+      scheduled = true;
+      setTimeout(flush, 0);
+    }
   }
 
   function queueMutations(records) {

@@ -1,199 +1,234 @@
-# Deployment guide
+# Hospitality Custom - Deployment
 
-This guide is for installing `hospitality_custom` on a production-like Frappe v16 bench using gunicorn, nginx, supervisor, and Redis.
+Quantumberg branding and URL alias for Kamra PMS. Every customization lives in
+`apps/hospitality_custom`; `apps/kamra` is never touched so upstream Kamra
+updates arrive with a plain `git pull` and never conflict.
 
-## Scope and status
+## Approved versions
 
-Verified in this workspace:
+| Component | Version | Source |
+| --- | --- | --- |
+| Frappe | v16 | bench source (`frappe/__init__.py`) |
+| payments | v16 line | `bench get-app https://github.com/frappe/payments --branch version-16` (branch existence via `git ls-remote --heads` UNTESTED, network may not allow) |
+| kamra | v2.8.3 | `apps/kamra/kamra/__init__.py` |
+| hospitality_custom | v0.1.0 | `https://github.com/VaibhavHirgond/Hospitality-Custom-app`, tag `v0.1.0` to be created by the maintainer after a clean-bench rehearsal |
+| custom_login | optional | provides the branded `/login` page; not required |
 
-- Python syntax and unit tests.
-- JS syntax by `node --check`.
-- CSS parsing and asset filenames.
-- `pyproject.toml` parsing and dependency table placement.
-- Isolated hook behavior for redirects, HTML injection, skip paths, malformed responses, kill switch, and version warning.
-- `bench get-app`, `bench install-app`, `bench build`, `clear-cache`, and `set-config` command flags used below.
+The single tested Kamra version constant is `tested_kamra_version()` in
+`hospitality_custom/desk_integration.py` (`2.8.3`). `hooks.py` and
+`pyproject.toml` do not duplicate it. A unit test fails if the Approved versions
+table above disagrees with it.
 
-Not verified here:
+## Get-app commands
 
-- Clean bench install from scratch.
-- Production gunicorn/nginx/supervisor/Redis behavior.
-- Docker/compose deployment.
-- Browser rendering and visual sizing.
-- Non-admin staff sessions.
-- Upgrade of an existing production site.
+Clone the app onto the bench:
 
-Mark those items as manual checks during deployment.
-
-## Requirements
-
-- Frappe v16 site.
-- Python 3.14.
-- `payments` v16.
-- Kamra PMS pinned to source reporting `2.8.3`.
-- `hospitality_custom` installed after Kamra.
-- Optional `custom_login`.
-
-`ERPNext` is not required.
-
-## Important Kamra rule
-
-Do not rebuild Kamra assets on the server.
-
-Kamra ships prebuilt frontend assets. Running `bench build --app kamra` on the server can replace them with unbundled or incomplete output. Use `--skip-assets` when fetching Kamra, and only build `hospitality_custom`.
-
-## Install
-
-Replace `SITE` with the real site name.
-
-### 1. Fetch apps
-
-```bash
-bench get-app payments
-bench get-app kamra https://github.com/Kamra-PMS/kamra-pms --branch main --skip-assets --resolve-deps
-bench get-app hospitality_custom <your-hospitality-custom-git-url>
+```
+bench get-app https://github.com/VaibhavHirgond/Hospitality-Custom-app --branch version-16
+bench --site erpnext.localhost install-app hospitality_custom
 ```
 
-If `custom_login` is used:
+To deploy a tagged release:
 
-```bash
-bench get-app custom_login <your-custom-login-git-url>
+```
+bench get-app https://github.com/VaibhavHirgond/Hospitality-Custom-app --branch v0.1.0
+bench --site erpnext.localhost install-app hospitality_custom
 ```
 
-### 2. Pin Kamra
+`bench get-app --branch` accepts a tag as well as a branch: the value is stored
+as the app's `tag` and checked out with `git checkout -f <tag>`. Checking out a
+tag leaves the app repo in a detached HEAD state. `bench update` branch
+switching (`git checkout -f <branch>`) is not verified to work cleanly on a
+detached HEAD, so pin releases with `get-app --branch <tag>` and manage moves
+manually. get-app behaviour is UNTESTED.
 
-```bash
-git -C apps/kamra checkout v2.8.3
-git -C apps/kamra describe --tags --always
+Bench names the app folder from the app metadata (`app_name`/`title` in
+`hooks.py`), not from the repository name. The repository is
+`Hospitality-Custom-app`; the installed folder is `hospitality_custom`.
+
+## Do not rebuild Kamra on the server
+
+Do not run a Vite build for Kamra and do not patch or re-serve its compiled
+files:
+
+- Kamra ships its prebuilt frontend in git (`apps/kamra/kamra/public/frontend`).
+- A local build produces different hashed file names and leaves the git tree
+  dirty, which blocks later `git pull` updates.
+- Kamra's `pyproject.toml` warns the Vite build can run out of memory.
+
+Build only this app:
+
+```
+bench build --app hospitality_custom
 ```
 
-Confirm the source version:
+`bench build --app hospitality_custom` builds only `apps/hospitality_custom`;
+Kamra's prebuilt assets are left untouched. `bench build` with no `--app` would
+attempt every app including Kamra and is not required.
 
-```bash
-grep -R "__version__" apps/kamra/kamra/__init__.py
+## Python version
+
+Python >= 3.10 is required by this app (`requires-python = ">=3.10"` in
+`pyproject.toml`). The interpreter used by the bench is Frappe's requirement;
+Frappe v16 runs on Python 3.10+. No syntax newer than 3.10 is used.
+
+## New site
+
+```
+bench init frappe-bench
+cd frappe-bench
+bench get-app https://github.com/frappe/payments --branch version-16
+bench get-app https://github.com/kamrapms/kamra --branch v2.8.3
+bench get-app https://github.com/VaibhavHirgond/Hospitality-Custom-app --branch version-16
+bench new-site erpnext.localhost
+bench --site erpnext.localhost install-app payments
+bench --site erpnext.localhost install-app kamra
+bench --site erpnext.localhost install-app hospitality_custom
+bench --site erpnext.localhost install-app custom_login   # optional, provides branded /login
+bench build --app hospitality_custom
+bench --site erpnext.localhost restart
 ```
 
-Expected:
+Install order: Kamra before `hospitality_custom` (website route rules merge in
+install order, and `hospitality_custom` requires Kamra to be present). A
+`before_install` hook refuses to install when Kamra is not installed on the
+site; document the order. required_apps is intentionally empty (`[]`) so this
+non-Frappe-org app does not force-couple into Frappe's dependency resolver;
+get-app behaviour is UNTESTED.
 
-```text
-__version__ = "2.8.3"
+## Existing site
+
+1. Back up the site before any install:
+   ```
+   bench --site erpnext.localhost backup --with-files
+   ```
+2. Fetch the new tag:
+   ```
+   cd apps/hospitality_custom
+   git fetch origin
+   git checkout v0.1.0   # detached HEAD; pin releases explicitly
+   cd ..
+   ```
+   Never `git add`, `git commit`, `git push`, `git stash`, `git reset` or
+   `git restore` inside `apps/hospitality_custom` from automation; edits live
+   in this app only.
+3. Build this app's assets:
+   ```
+   bench build --app hospitality_custom
+   ```
+4. Migrate only if needed after reading `apps/hospitality_custom/patches.txt`
+   and the app:
+   ```
+   bench --site erpnext.localhost update --patch
+   ```
+   Run migrations only when the app or Frappe ships patches; this app ships no
+   DocType changes in v0.1.0.
+5. Clear cache and restart:
+   ```
+   bench --site erpnext.localhost clear-cache
+   bench restart --web       # or --supervisor / --systemd, see below
+   ```
+6. Run the verification script:
+   ```
+   INSECURE=1 bash apps/hospitality_custom/scripts/verify_deployment.sh http://127.0.0.1:8000
+   ```
+
+## Maintenance mode
+
+```
+bench --site erpnext.localhost set-maintenance-mode enable
+bench --site erpnext.localhost set-maintenance-mode disable
 ```
 
-If the `v2.8.3` tag is unavailable, use the commit whose `kamra/__init__.py` reports `2.8.3`.
+Use around upgrades on an existing site.
 
-### 3. Install in order
+## Production restart commands
 
-```bash
-bench --site SITE install-app payments
-bench --site SITE install-app kamra
-bench --site SITE install-app hospitality_custom
+```
+bench restart --web       # restart the web server (gunicorn) processes
+bench restart --supervisor # restart supervisor-managed processes
+bench restart --systemd    # restart systemd units
 ```
 
-If used:
+Pick the flag that matches how the bench is supervised. `bench restart` with no
+flag restarts the default supervisor group. These are verified against `bench
+restart --help`.
 
-```bash
-bench --site SITE install-app custom_login
+## Configuration
+
+Switches are set with `bench --site <site> set-config <key> <value>` and take
+effect after `clear-cache` and a web restart.
+
+| Switch | Disables when | Enabled when (default) | Effect |
+| --- | --- | --- | --- |
+| `disable_hospitality_branding` | `1`, `"1"`, `true`, `"true"`, `yes`, `"on"` | `0`, `"0"`, `false`, `"false"`, `""`, `"no"`, `"off"`, or unset | Turns the whole app off, including the alias. |
+| `hospitality_url_alias` | `0`, `"0"`, `false`, `"false"`, `""`, `"no"`, `"off"` | unset or any other value | Turns off only the alias, translator and redirects to the new prefix; branding stays. |
+
+`disable_hospitality_branding` is a disable flag: `1`, `"1"`, `true`, `"true"`, `yes`, `"on"` disable the whole app (including the alias); `0`, `"0"`, `false`, `"false"`, `""`, `"no"`, `"off"`, or unset keep the app enabled. `hospitality_url_alias` turns off only the alias: `0`, `"0"`, `false`, `"false"`, `""`, `"no"`, `"off"` disable the alias; unset or any other value keeps the alias on.
+
+## Safe upgrade procedure
+
+1. Back up the site (`bench --site erpnext.localhost backup --with-files`).
+2. Enable maintenance mode.
+3. Fetch tags and check out the new `hospitality_custom` tag (detached HEAD).
+4. `bench build --app hospitality_custom`.
+5. Read `apps/hospitality_custom/patches.txt` and the app; run
+   `bench --site erpnext.localhost update --patch` only if migrations are
+   needed.
+6. `bench --site erpnext.localhost clear-cache`.
+7. Restart (`bench restart --web` or the matching supervisor flag).
+8. Run `scripts/verify_deployment.sh` against the site.
+
+Never use `--overwrite`.
+
+## Rollback
+
+1. Check out the previous tag of `apps/hospitality_custom` (detached HEAD).
+2. Repeat the safe upgrade steps: build, clear-cache, restart, verify.
+3. If the app must be disabled immediately, use the kill switch:
+   ```
+   bench --site erpnext.localhost set-config disable_hospitality_branding 1
+   bench --site erpnext.localhost clear-cache
+   bench restart --web
+   ```
+   `1` (or another disable value such as `true`, `yes`, `on`) disables the whole app including the alias. To re-enable, set `0` (or another off-value such as `false`, `no`, `off`) or remove the key.
+
+## Upstream install.sh flow and Docker
+
+Kamra's upstream `deploy/install.sh` installs Frappe, payments and Kamra on a
+VPS (read `apps/kamra/deploy/install.sh` and `apps/kamra/deploy/README.md`
+read-only). To add `hospitality_custom` to that recipe, add a
+`bench get-app` for the repository and a `bench --site <site> install-app
+hospitality_custom` step after Kamra, then `bench build --app
+hospitality_custom`. The exact flags and ordering for the Kamra Docker recipe
+(`apps/kamra/deploy/compose`, `digitalocean`, `hostinger`, `linode`) are not
+verified here; mark UNTESTED, invent no flags.
+
+## Verification
+
+Do not use ad-hoc grep checks. Run:
+
+```
+bash apps/hospitality_custom/scripts/verify_deployment.sh http://127.0.0.1:8000
 ```
 
-Do not use `--force` unless you know exactly why it is needed.
-
-### 4. Build and clear cache
-
-```bash
-bench build --app hospitality_custom --production --hard-link
-bench --site SITE clear-cache
-```
-
-`--hard-link` copies assets instead of symlinking them, which matches production asset serving.
-
-### 5. Restart web workers
-
-Restart the bench web workers using your normal supervisor process. This is required because Python hook changes are loaded at process start.
-
-## Verification checklist
-
-Run these after restart. Expected status is `302 Found` for redirects.
-
-```bash
-curl -sSI http://SITE/desk/kamra
-curl -sSI 'http://SITE/desk/kamra/today?x=1'
-curl -sSI http://SITE/kamra/login
-```
-
-Expected locations:
-
-```text
-Location: /kamra
-Location: /kamra/today?x=1
-Location: /login?redirect-to=/kamra
-```
-
-Confirm injected assets and branding:
-
-```bash
-curl -sS http://SITE/kamra | grep -E 'Quantumberg PMS|kamra-brand\.js\?v=|theme\.css\?v=|quantumberg-wordmark-536x128\.png\?v=|quantumberg-tile-108x108\.png\?v='
-```
-
-Confirm plain Frappe login still works:
-
-```bash
-curl -sSI http://SITE/login
-```
-
-Expected status is `200 OK`.
-
-Confirm versioned assets load:
-
-```bash
-curl -sSI http://SITE/assets/hospitality_custom/js/kamra-brand.js?v=test
-curl -sSI http://SITE/assets/hospitality_custom/css/theme.css?v=test
-```
-
-Expected status is `200 OK`. Query strings are ignored by static serving but are required for cache busting.
+`INSECURE=1` allows self-signed certificates. The script prints PASS or FAIL
+with a reason for every check and exits non-zero if any check fails.
 
 ## Manual browser checklist
 
-- `/desk` shows one Kamra tile labeled `Hospitality`.
-- Tile icon is the Quantumberg Q mark.
-- Clicking the tile opens `/kamra` in the same tab.
-- `/kamra/login` goes to Frappe login and returns to `/kamra` after sign-in.
-- Sidebar wordmark is about `184x44` px.
-- Login wordmark is about `268x64` px.
-- Titles, toasts, and fixed Kamra text show Quantumberg.
-- Plain `/login` is not restyled as Kamra login.
-- Browser console has no JS errors.
-- Non-admin user session behaves the same.
-
-## Disable branding
-
-```bash
-bench --site SITE set-config disable_hospitality_branding 1
-bench --site SITE clear-cache
-```
-
-Restart web workers. This disables all redirects and asset injection from this app. To re-enable:
-
-```bash
-bench --site SITE set-config disable_hospitality_branding 0
-bench --site SITE clear-cache
-```
-
-Restart web workers again.
-
-## Upgrade
-
-```bash
-bench --site SITE backup
-bench get-app hospitality_custom <your-hospitality-custom-git-url> --overwrite
-bench build --app hospitality_custom --production --hard-link
-bench --site SITE clear-cache
-```
-
-Restart web workers and repeat the verification checklist.
-
-Do not upgrade Kamra to another version unless compatibility is reviewed. If an unsupported version is installed, this app logs one warning per process and continues without changing behavior.
-
-## Notes from upstream docs
-
-Local Kamra deploy docs under `apps/kamra/deploy/` describe `bench get-app` and standard updates, but do not contain an exact `v2.8.3` install command or a hospitality_custom/custom_login sequence. The pin and install order above are install policy derived from the installed source version and hook dependency checks, not a claim that upstream documents them.
-
-Production process management and Docker/compose steps are out of scope for this app and must follow your existing deployment standard. They are not verified here.
+Open `http://<site>/qdynamics-hospitality`:
+1. Click ten different menu items and confirm the address bar and the hover URL show `/qdynamics-hospitality`.
+2. Use Back and Forward across five pages; the address bar keeps the new prefix.
+3. Reload on a deep page; the page loads and the bar shows the new prefix.
+4. Open a link in a new tab; it loads under `/qdynamics-hospitality`.
+5. Copy a link; it is the `/qdynamics-hospitality` form.
+6. Type an old `/kamra/reservations` URL; the bar changes to `/qdynamics-hospitality/reservations`.
+7. Open `/desk/kamra`; it redirects to `/qdynamics-hospitality`.
+8. Click the Desk tile "Hospitality" (Q logo); it opens in the same tab.
+9. Sign out and sign in again; branding and alias persist.
+10. Public pages under `/kamra` (for example `/kamra/book`) still work unchanged.
+11. Check phone width; layout is unchanged.
+12. Open the browser console; no errors.
+13. Open the Housekeeping app; unchanged.
+14. Sign in as a non-admin staff user who cannot open the Desk; the Kamra screens still open under `/qdynamics-hospitality`.

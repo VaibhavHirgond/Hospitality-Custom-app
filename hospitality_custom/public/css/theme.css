@@ -129,3 +129,10 @@ header:has(> img[src*="kamra-mark.svg"].size-6)::before {
 header:has(> img[src*="kamra-mark.svg"].size-6) > img[src*="kamra-mark.svg"] {
   display: none;
 }
+
+.mb-2.flex.items-center.gap-2.rounded-lg.px-2.py-1.5 > span.text-sm.font-semibold.text-zinc-800 {
+  overflow: visible;
+  white-space: normal;
+  min-width: auto;
+  flex-shrink: 0;
+}

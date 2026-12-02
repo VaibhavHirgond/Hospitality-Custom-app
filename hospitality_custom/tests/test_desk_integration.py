@@ -1,9 +1,10 @@
 import sys
 import tempfile
 import unittest
+import re as _re
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 ROOT = Path(__file__).resolve().parents[4]
 sys.path.insert(0, str(ROOT / "apps" / "frappe"))
@@ -61,10 +62,15 @@ class FakeLogger:
 class DeskIntegrationTests(unittest.TestCase):
     def setUp(self):
         d.asset_version.cache_clear()
+        d.referenced_asset_paths.cache_clear()
+        d._KAMRA_VERSION_WARNED = False
         frappe.local.request = SimpleNamespace(path="/", query_string=b"", method="GET")
         frappe.local.conf = {}
 
     def tearDown(self):
+        d.asset_version.cache_clear()
+        d.referenced_asset_paths.cache_clear()
+        d._KAMRA_VERSION_WARNED = False
         frappe.local.request = None
         frappe.local.conf = {}
 
@@ -82,24 +88,26 @@ class DeskIntegrationTests(unittest.TestCase):
         d.serve_kamra_at_desk()
 
         self.request("/desk/kamra")
-        self.assertRedirect(d.serve_kamra_at_desk, "/kamra")
+        self.assertRedirect(d.serve_kamra_at_desk, "/qdynamics-hospitality")
 
         self.request("/desk/kamra", b"x=1&y=2")
-        self.assertRedirect(d.serve_kamra_at_desk, "/kamra?x=1&y=2")
+        self.assertRedirect(d.serve_kamra_at_desk, "/qdynamics-hospitality?x=1&y=2")
 
         self.request("/desk/kamra/today")
-        self.assertRedirect(d.serve_kamra_at_desk, "/kamra/today")
+        self.assertRedirect(d.serve_kamra_at_desk, "/qdynamics-hospitality/today")
 
         self.request("/desk/kamra/today", b"x=1")
-        self.assertRedirect(d.serve_kamra_at_desk, "/kamra/today?x=1")
+        self.assertRedirect(d.serve_kamra_at_desk, "/qdynamics-hospitality/today?x=1")
 
-        for path in ["/desk", "/desk/kamra-test", "/kamra", "/login"]:
+        for path in ["/desk", "/desk/kamra-test", "/login", "/kamra/book", "/kamra"]:
             self.request(path)
             d.serve_kamra_at_desk()
 
     def test_kamra_login_redirect(self):
         self.request("/kamra/login")
-        self.assertRedirect(d.redirect_kamra_login_to_frappe, "/login?redirect-to=/kamra")
+        self.assertRedirect(d.redirect_kamra_login_to_frappe, "/login?redirect-to=/qdynamics-hospitality")
+        self.request("/qdynamics-hospitality/login")
+        self.assertRedirect(d.redirect_kamra_login_to_frappe, "/login?redirect-to=/qdynamics-hospitality")
 
         for path in ["/kamra/login/", "/kamra", "/login", "/desk/kamra"]:
             self.request(path)
@@ -115,6 +123,8 @@ class DeskIntegrationTests(unittest.TestCase):
         self.assertIn("<title>Quantumberg PMS</title>", response.html)
         self.assertIn(d.ASSET_MARKER, response.html)
         self.assertIn("js/kamra-brand.js?v=", response.html)
+        self.assertIn("js/url-alias.js?v=", response.html)
+        self.assertIn("js/kamra-icon-cleanup.js?v=", response.html)
         self.assertIn("css/theme.css?v=", response.html)
         self.assertIn("css/responsive.css?v=", response.html)
         self.assertIn("images/favicon-32.png?v=", response.html)
@@ -146,6 +156,14 @@ class DeskIntegrationTests(unittest.TestCase):
             d.add_kamra_assets(response, request)
             self.assertEqual(response.set_calls, 0)
 
+    def test_skip_content_encoding(self):
+        response = FakeResponse('<html><head><title>Kamra PMS</title></head><body></body></html>')
+        response.headers["Content-Encoding"] = "gzip"
+        request = self.request("/kamra")
+        d.add_kamra_assets(response, request)
+        self.assertEqual(response.set_calls, 0)
+        self.assertIn("Kamra PMS", response.html)
+
     def test_skip_head_stream_and_passthrough(self):
         for method, attribute in [("HEAD", None), ("GET", "direct_passthrough"), ("GET", "is_streamed"), ("GET", "is_sequence")]:
             response = FakeResponse("<html><head></head></html>")
@@ -176,6 +194,8 @@ class DeskIntegrationTests(unittest.TestCase):
         d.serve_kamra_at_desk()
         self.request("/kamra/login")
         d.redirect_kamra_login_to_frappe()
+        self.request("/qdynamics-hospitality/login")
+        d.redirect_kamra_login_to_frappe()
 
         response = FakeResponse('<html><head><title>Kamra PMS</title></head><body></body></html>')
         request = self.request("/kamra")
@@ -195,14 +215,25 @@ class DeskIntegrationTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             public = Path(tmp)
             (public / "css").mkdir()
+            (public / "js").mkdir()
+            (public / "images").mkdir()
+            (public / "css" / "theme.css").write_text("body{}")
+            (public / "js" / "kamra-brand.js").write_text("var x=1;")
+            (public / "js" / "kamra-icon-cleanup.js").write_text("var y=1;")
+            (public / "js" / "desk-nav-redirect.js").write_text("var z=1;")
+            (public / "js" / "url-alias.js").write_text("var a=1;")
+            (public / "images" / "favicon-32.png").write_bytes(b"1")
+            (public / "images" / "apple-touch-icon-180.png").write_bytes(b"2")
+            (public / "images" / "quantumberg-wordmark-536x128.png").write_bytes(b"3")
+            (public / "images" / "quantumberg-tile-108x108.png").write_bytes(b"4")
             target = public / "css" / "theme.css"
-            target.write_text("one")
             with patch.object(d, "PUBLIC_DIR", public):
                 d.asset_version.cache_clear()
+                d.referenced_asset_paths.cache_clear()
                 first = d.asset_version()
-                self.assertNotEqual(first, "e3b0c44298")
-                target.write_text("two")
+                target.write_text("body{color:red}")
                 d.asset_version.cache_clear()
+                d.referenced_asset_paths.cache_clear()
                 second = d.asset_version()
                 self.assertNotEqual(first, second)
 
@@ -218,7 +249,71 @@ class DeskIntegrationTests(unittest.TestCase):
                 d.check_kamra_version()
 
         self.assertEqual(len(logger.warnings), 1)
-        self.assertIn(d.TESTED_KAMRA_VERSION, logger.warnings[0])
+        self.assertIn(d.tested_kamra_version(), logger.warnings[0])
+
+    def test_alias_redirect_and_guest_rules(self):
+        self.request("/qdynamics-hospitality/reservations")
+        d.serve_kamra_at_desk()
+
+        self.request("/qdynamics-hospitality/book")
+        self.assertRedirect(d.serve_kamra_at_desk, "/kamra/book")
+
+        self.request("/kamra/book")
+        d.serve_kamra_at_desk()
+
+    def test_alias_disabled_falls_back(self):
+        frappe.local.conf = {"hospitality_url_alias": "0"}
+        self.request("/desk/kamra")
+        self.assertRedirect(d.serve_kamra_at_desk, "/kamra")
+        self.request("/qdynamics-hospitality/reservations")
+        self.assertRedirect(d.serve_kamra_at_desk, "/kamra/reservations")
+
+    def test_off_values_helper(self):
+        for value in [0, "0", False, "false", "", None, "no", "off", "NO"]:
+            conf = {"disable_hospitality_branding": value}
+            self.assertTrue(d.config_off(conf, "disable_hospitality_branding"))
+
+    def test_disable_hospitality_branding(self):
+        for value in [1, "1", True, "true", "yes", "on"]:
+            frappe.local.conf = {"disable_hospitality_branding": value}
+            self.request("/desk/kamra")
+            self.assertIsNone(d.serve_kamra_at_desk())
+            self.assertTrue(d.branding_disabled())
+
+        for value in [0, "0", False, "false", "", None, "no", "off"]:
+            frappe.local.conf = {"disable_hospitality_branding": value}
+            self.request("/desk/kamra")
+            self.assertRedirect(d.serve_kamra_at_desk, "/qdynamics-hospitality")
+            self.assertFalse(d.branding_disabled())
+
+        frappe.local.conf = {}
+        self.request("/desk/kamra")
+        self.assertRedirect(d.serve_kamra_at_desk, "/qdynamics-hospitality")
+        self.assertFalse(d.branding_disabled())
+
+    def test_hospitality_url_alias(self):
+        for value in [0, "0", False, "false", "", None, "no", "off"]:
+            frappe.local.conf = {"hospitality_url_alias": value}
+            self.assertTrue(d.alias_disabled())
+
+        frappe.local.conf = {}
+        self.assertFalse(d.alias_disabled())
+
+        frappe.local.conf = {"hospitality_url_alias": 1}
+        self.assertFalse(d.alias_disabled())
+
+        frappe.local.conf = {"hospitality_url_alias": "yes"}
+        self.assertFalse(d.alias_disabled())
+
+        frappe.local.conf = {"hospitality_url_alias": "1"}
+        self.assertFalse(d.alias_disabled())
+
+
+    def test_kamra_version_compatibility_gate(self):
+        kamra = ModuleType("kamra")
+        kamra.__version__ = "9.9.9"
+        with patch.dict(sys.modules, {"kamra": kamra}):
+            self.assertFalse(d.kamra_version_compatible())
 
     def test_login_css_only_on_login(self):
         html = '<html><head><title>Login</title><link rel="icon" href="/old.png"></head><body></body></html>'
@@ -230,6 +325,158 @@ class DeskIntegrationTests(unittest.TestCase):
         self.assertIn("css/login.css?v=", response.html)
         self.assertNotIn("theme.css", response.html)
         self.assertIn('href="/old.png"', response.html)
+
+    def test_website_route_rules(self):
+        import hospitality_custom.hooks as h
+
+        rules = h.website_route_rules
+        from_route = [r["from_route"] for r in rules]
+        to_route = [r["to_route"] for r in rules]
+        self.assertIn(d.DISPLAY_BASE, from_route)
+        self.assertIn(d.DISPLAY_BASE + "/<path:app_path>", from_route)
+        self.assertEqual(to_route[from_route.index(d.DISPLAY_BASE)], "kamra")
+        self.assertEqual(to_route[from_route.index(d.DISPLAY_BASE + "/<path:app_path>")], "kamra")
+
+    def test_redirect_rules_comprehensive(self):
+        cases = [
+            ("/desk/kamra", "", d.DISPLAY_BASE),
+            ("/desk/kamra", "x=1", d.DISPLAY_BASE + "?x=1"),
+            ("/desk/kamra/today", "", d.DISPLAY_BASE + "/today"),
+            ("/desk/kamra/today", "x=1", d.DISPLAY_BASE + "/today?x=1"),
+            ("/qdynamics-hospitality/reservations", "", None),
+            ("/qdynamics-hospitality/book", "", "/kamra/book"),
+            ("/qdynamics-hospitality/stay/abc", "", "/kamra/stay/abc"),
+            ("/qdynamics-hospitality/checkin/tok", "", "/kamra/checkin/tok"),
+            ("/qdynamics-hospitality/hk", "", "/kamra/hk"),
+            ("/qdynamics-hospitality/update-password", "", "/kamra/update-password"),
+            ("/qdynamics-hospitality", "", None),
+            ("/kamra/book", "", None),
+            ("/kamra", "", None),
+            ("/desk", "", None),
+            ("/desk/kamra-test", "", None),
+            ("/login", "", None),
+        ]
+        for path, query, expected in cases:
+            self.request(path, query.encode("utf-8"))
+            if expected is None:
+                d.serve_kamra_at_desk()
+            else:
+                self.assertRedirect(d.serve_kamra_at_desk, expected)
+
+    def test_guest_routes(self):
+        for path in ["/qdynamics-hospitality/book", "/qdynamics-hospitality/book/", "/qdynamics-hospitality/stay/slug",
+                     "/qdynamics-hospitality/stay/slug/", "/qdynamics-hospitality/checkin/tok",
+                     "/qdynamics-hospitality/checkin", "/qdynamics-hospitality/hk",
+                     "/qdynamics-hospitality/update-password"]:
+            self.request(path)
+            self.assertRedirect(d.serve_kamra_at_desk, path.replace(d.DISPLAY_BASE, d.INTERNAL_BASE))
+
+    def test_injection_on_display_prefix(self):
+        html = '<html><head><title>Kamra PMS</title></head><body><div id="root"></div></body></html>'
+        response = FakeResponse(html)
+        request = self.request("/qdynamics-hospitality/reservations")
+
+        d.add_kamra_assets(response, request)
+
+        self.assertIn(d.ASSET_MARKER, response.html)
+        self.assertIn("js/url-alias.js?v=", response.html)
+        self.assertIn("js/kamra-brand.js?v=", response.html)
+        self.assertIn("css/theme.css?v=", response.html)
+        self.assertNotIn("css/login.css?v=", response.html)
+        self.assertIn('window.__qdynamicsAlias', response.html)
+        self.assertEqual(response.html.count(d.ASSET_MARKER), 1)
+
+    def test_constants(self):
+        self.assertEqual(d.INTERNAL_BASE, "/kamra")
+        self.assertEqual(d.DISPLAY_BASE, "/qdynamics-hospitality")
+        self.assertEqual(d.tested_kamra_version(), "2.8.3")
+
+    def test_versions_table_matches_constant(self):
+        deployment = Path(__file__).resolve().parents[2] / "DEPLOYMENT.md"
+        text = deployment.read_text(encoding="utf-8")
+        found = []
+        for line in text.splitlines():
+            if "kamra" in line.lower():
+                for m in _re.findall(r"\d+\.\d+\.\d+", line):
+                    found.append(m)
+        self.assertIn(d.tested_kamra_version(), found)
+
+    def test_boot_session(self):
+        from hospitality_custom.boot import boot_session
+
+        frappe.local.conf = {}
+        bootinfo = SimpleNamespace()
+        boot_session(bootinfo)
+        self.assertEqual(bootinfo.hospitality_custom_disabled, 0)
+        self.assertEqual(bootinfo.hospitality_url_alias_enabled, 1)
+
+        frappe.local.conf = {"disable_hospitality_branding": 0}
+        bootinfo = SimpleNamespace()
+        boot_session(bootinfo)
+        self.assertEqual(bootinfo.hospitality_custom_disabled, 0)
+        self.assertEqual(bootinfo.hospitality_url_alias_enabled, 1)
+
+        frappe.local.conf = {"disable_hospitality_branding": 1}
+        bootinfo = SimpleNamespace()
+        boot_session(bootinfo)
+        self.assertEqual(bootinfo.hospitality_custom_disabled, 1)
+
+        frappe.local.conf = {"hospitality_url_alias": 0}
+        bootinfo = SimpleNamespace()
+        boot_session(bootinfo)
+        self.assertEqual(bootinfo.hospitality_custom_disabled, 0)
+        self.assertEqual(bootinfo.hospitality_url_alias_enabled, 0)
+
+        frappe.local.conf = {"disable_hospitality_branding": 0, "hospitality_url_alias": 1}
+        bootinfo = SimpleNamespace()
+        boot_session(bootinfo)
+        self.assertEqual(bootinfo.hospitality_custom_disabled, 0)
+        self.assertEqual(bootinfo.hospitality_url_alias_enabled, 1)
+
+    def test_desk_theme_value(self):
+        frappe.local.conf = {}
+        frappe.local.session = SimpleNamespace(user="Guest")
+        self.assertIsNone(d.desk_theme_value())
+
+        frappe.local.session = SimpleNamespace(user="test@example.com")
+        fake_db = MagicMock()
+        fake_db.get_value.return_value = "Dark"
+        with patch.object(frappe, "db", fake_db):
+            self.assertEqual(d.desk_theme_value(), "Dark")
+            fake_db.get_value.assert_called_once_with("User", "test@example.com", "desk_theme")
+
+        fake_db.get_value.return_value = None
+        with patch.object(frappe, "db", fake_db):
+            self.assertIsNone(d.desk_theme_value())
+
+        frappe.local.conf = {"disable_hospitality_branding": 1}
+        with patch.object(frappe, "db", fake_db):
+            self.assertIsNone(d.desk_theme_value())
+
+    def test_injection_includes_desk_theme_sync(self):
+        frappe.local.request = SimpleNamespace(path="/kamra/reservations", query_string=b"", method="GET")
+        frappe.local.session = SimpleNamespace(user="test@example.com")
+        frappe.local.conf = {}
+        fake_db = MagicMock()
+        fake_db.get_value.return_value = "Dark"
+        html = '<html><head><title>Kamra PMS</title></head><body><div id="root"></div></body></html>'
+        response = FakeResponse(html)
+        with patch.object(frappe, "db", fake_db):
+            d.add_kamra_assets(response, frappe.local.request)
+        self.assertIn("desk-theme-sync.js?v=", response.html)
+        self.assertIn('window.__deskTheme="Dark"', response.html)
+
+    def test_injection_no_desk_theme_for_guest(self):
+        frappe.local.request = SimpleNamespace(path="/kamra/book", query_string=b"", method="GET")
+        frappe.local.session = SimpleNamespace(user="Guest")
+        frappe.local.conf = {}
+        fake_db = MagicMock()
+        html = '<html><head><title>Kamra PMS</title></head><body></body></html>'
+        response = FakeResponse(html)
+        with patch.object(frappe, "db", fake_db):
+            d.add_kamra_assets(response, frappe.local.request)
+        self.assertNotIn("window.__deskTheme", response.html)
+        self.assertIn("desk-theme-sync.js?v=", response.html)
 
 
 if __name__ == "__main__":
