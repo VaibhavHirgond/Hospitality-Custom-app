@@ -88,14 +88,9 @@ function flush(info) {
 
 var passed = 0;
 function check(name, fn) {
-  try {
-    fn();
-    passed = passed + 1;
-    console.log("PASS " + name);
-  } catch (e) {
-    console.log("FAIL " + name + ": " + e.message);
-    process.exitCode = 1;
-  }
+  fn();
+  passed = passed + 1;
+  console.log("PASS " + name);
 }
 
 check("toInternalPath same prefix unchanged", function () {

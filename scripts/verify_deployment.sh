@@ -95,10 +95,39 @@ check_302 "desk kamra" "$BASE/desk/kamra" "/qdynamics-hospitality"
 check_302 "desk kamra today query" "$BASE/desk/kamra/today?x=1" "/qdynamics-hospitality/today?x=1"
 check_302 "kamra login" "$BASE/kamra/login" "/login?redirect-to=/qdynamics-hospitality"
 check_302 "display login" "$BASE/qdynamics-hospitality/login" "/login?redirect-to=/qdynamics-hospitality"
-check_302 "guest book under display" "$BASE/qdynamics-hospitality/book" "/kamra/book"
 check_not_302 "desk kamra-test not redirected" "$BASE/desk/kamra-test"
 check_not_302 "qdynamics-hospitalityx not aliased" "$BASE/qdynamics-hospitalityx"
 check_200 "kamra book unchanged" "$BASE/kamra/book"
+check_200 "kamra book deep unchanged" "$BASE/kamra/book/2026-12-05/2026-12-07/2/0"
+check_200 "kamra hk unchanged" "$BASE/kamra/hk"
+check_200 "kamra checkin unchanged" "$BASE/kamra/checkin/x"
+check_200 "kamra update-password unchanged" "$BASE/kamra/update-password"
+check_200 "kamra stay unchanged" "$BASE/kamra/stay/slug"
+gbook=$(body "$BASE/qdynamics-hospitality/book")
+gc=$(http_code "$BASE/qdynamics-hospitality/book")
+note "$([ "$gc" = "200" ] && echo 0 || echo 1)" "guest book under display returns 200 ($gc, want 200)"
+nga=$(count_in "$gbook" 'url-alias.js?v=')
+note "$([ "$nga" = "1" ] && echo 0 || echo 1)" "exactly one versioned url-alias.js on /qdynamics-hospitality/book (got $nga)"
+ngr=$(count_in "$gbook" '<div id="root"></div>')
+note "$([ "$ngr" -ge 1 ] && echo 0 || echo 1)" "/qdynamics-hospitality/book returns Kamra root page"
+ngm=$(count_in "$gbook" 'hospitality-custom-assets')
+note "$([ "$ngm" = "1" ] && echo 0 || echo 1)" "asset marker exactly once on /qdynamics-hospitality/book (got $ngm)"
+ngk=$(count_in "$gbook" 'kamra-brand.js?v=')
+note "$([ "$ngk" = "1" ] && echo 0 || echo 1)" "guest branding injected on /qdynamics-hospitality/book (got $ngk)"
+ncan=$(echo "$gbook" | grep -oiE '<link[^>]*rel="canonical"[^>]*>' | head -n 1)
+if echo "$ncan" | grep -qF '/qdynamics-hospitality'; then note 1 "canonical not /qdynamics-hospitality ($ncan)"; else note 0 "canonical not /qdynamics-hospitality ($ncan)"; fi
+if echo "$ncan" | grep -qiE 'canonical'; then note 0 "canonical tag present on aliased guest ($ncan)"; else note 1 "canonical tag present on aliased guest"; fi
+nnoindex=$(echo "$gbook" | grep -ciE 'name="robots"[^>]*noindex' || true)
+note "$([ "$nnoindex" = "0" ] && echo 0 || echo 1)" "no noindex on aliased guest book (got $nnoindex)"
+check_200 "guest book deep under display" "$BASE/qdynamics-hospitality/book/2026-12-05/2026-12-07/2/0"
+gd=$(body "$BASE/qdynamics-hospitality/book/2026-12-05/2026-12-07/2/0")
+ngd=$(count_in "$gd" 'url-alias.js?v=')
+note "$([ "$ngd" = "1" ] && echo 0 || echo 1)" "exactly one versioned url-alias.js on deep guest (got $ngd)"
+check_200 "guest hk under display" "$BASE/qdynamics-hospitality/hk"
+check_200 "guest checkin under display" "$BASE/qdynamics-hospitality/checkin/x"
+check_200 "guest update-password under display" "$BASE/qdynamics-hospitality/update-password"
+check_200 "guest stay under display" "$BASE/qdynamics-hospitality/stay/slug"
+note 0 "no excluded guest routes listed (GUEST_ALIAS_EXCLUDED_ROUTES empty; excluded mechanism covered by unit tests)"
 check_200 "login" "$BASE/login"
 htmlwm=$(body "$BASE/qdynamics-hospitality/reservations")
 wm=$(echo "$htmlwm" | grep -oE 'url\("[^"]*wordmark[^"]*"\)' | head -n 1 | sed -e 's/^url("//' -e 's/")$//')
@@ -119,6 +148,19 @@ for u in $(echo "$htmlk" | grep -oE '(src|href)="[^"]+"' | sed -e 's/^src="//' -
   cc=$(http_code "$cu")
   note "$([ "$cc" = "200" ] && echo 0 || echo 1)" "asset URL returns 200 ($cu -> $cc)"
 done
+if compat_output=$(cd "${BENCH_PATH:-$HOME/frappe-v16/frappe-bench}" && "${BENCH_BIN:-bench}" --site "${SITE:-erpnext.localhost}" execute hospitality_custom.compat.report); then
+  mode=$(echo "$compat_output" | grep -oE '"mode"[[:space:]]*:[[:space:]]*"(supported|provisional|unsupported)"' | head -n 1 | sed -E 's/.*"(supported|provisional|unsupported)".*/\1/')
+  note "$([ "$mode" = "supported" ] || [ "$mode" = "provisional" ] && echo 0 || echo 1)" "compatibility mode supported or provisional (got ${mode:-none})"
+  if echo "$compat_output" | grep -q '"hospitality_guest_alias"[[:space:]]*:[[:space:]]*true'; then note 0 "switch hospitality_guest_alias reported on"; else note 1 "switch hospitality_guest_alias reported on"; fi
+  if echo "$compat_output" | grep -q '"guest_alias_enabled"[[:space:]]*:[[:space:]]*true'; then note 0 "guest_alias_enabled true"; else note 1 "guest_alias_enabled true"; fi
+else
+  note 1 "compatibility report command"
+fi
+kamra_page=$(body "$BASE/qdynamics-hospitality/reservations")
+n=$(count_in "$kamra_page" '<div id="root"></div>')
+note "$([ "$n" -ge 1 ] && echo 0 || echo 1)" "/qdynamics-hospitality/reservations returns Kamra root page"
+n=$(count_in "$kamra_page" 'kamra-brand.js?v=')
+note "$([ "$n" = "1" ] && echo 0 || echo 1)" "Kamra page branding still injected"
 if [ "$FAILS" = "0" ]; then
   echo "ALL CHECKS PASSED"
   exit 0

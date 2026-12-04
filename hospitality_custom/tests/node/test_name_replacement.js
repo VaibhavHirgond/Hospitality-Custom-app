@@ -16,16 +16,13 @@ function makeWindow() {
 var passed = 0;
 var failed = 0;
 function check(name, fn) {
-  return (async function () {
-    try {
-      await fn();
-      passed = passed + 1;
-      console.log("PASS " + name);
-    } catch (e) {
-      failed = failed + 1;
-      console.log("FAIL " + name + ": " + e.message);
-    }
-  })();
+  return Promise.resolve().then(fn).then(function () {
+    passed = passed + 1;
+    console.log("PASS " + name);
+  }, function (e) {
+    failed = failed + 1;
+    console.log("FAIL " + name + ": " + e.message);
+  });
 }
 
 function wait(ms) {

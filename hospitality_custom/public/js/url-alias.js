@@ -14,6 +14,13 @@
   var guestRe = /^\/(?:book(?:\/|$)|stay\/[^\/]+(?:\/|$)|checkin(?:\/[^\/]+)?(?:\/|$)|hk(?:\/|$)|update-password(?:\/|$))/;
   var BATCH_LIMIT = 200;
 
+  function guestAliasOn() {
+    var g = (typeof globalThis !== "undefined" && globalThis.__qdynamicsAlias) || alias || {};
+    if (g.guest === true || g.guestAlias === true) return true;
+    if (alias.guest === true || alias.guestAlias === true) return true;
+    return false;
+  }
+
   function normalizeRest(path) {
     var rest = path;
     if (rest.indexOf(internalBase) === 0) rest = rest.slice(internalBase.length);
@@ -24,6 +31,24 @@
 
   function isGuestInternalPath(path) {
     return guestRe.test(normalizeRest(path));
+  }
+
+  function isGuestLangDisplayPath(path) {
+    if (typeof path !== "string") return false;
+    var rest = path;
+    if (rest === displayBase || rest.indexOf(displayBase + "/") === 0) rest = rest.slice(displayBase.length);
+    if (!rest) rest = "/";
+    if (rest.charAt(0) !== "/") rest = "/" + rest;
+    return /^\/(book|stay|checkin)(\/|$)/.test(rest);
+  }
+
+  function isGuestDisplayPath(path) {
+    if (typeof path !== "string") return false;
+    var rest = path;
+    if (rest === displayBase || rest.indexOf(displayBase + "/") === 0) rest = rest.slice(displayBase.length);
+    if (!rest) rest = "/";
+    if (rest.charAt(0) !== "/") rest = "/" + rest;
+    return guestRe.test(rest);
   }
 
   function toInternalPath(path) {
@@ -39,7 +64,7 @@
     if (!path) return path;
     if (path === internalBase || path.indexOf(internalBase + "/") === 0) {
       var rest = path.slice(internalBase.length);
-      if (isGuestInternalPath(internalBase + rest)) return internalBase + rest;
+      if (!guestAliasOn() && isGuestInternalPath(internalBase + rest)) return internalBase + rest;
       return displayBase + rest;
     }
     return path;
@@ -88,8 +113,29 @@
     return buildUrl(parsed, mapper);
   }
 
+  function installGuestLangShim(root) {
+    if (!guestAliasOn()) return;
+    if (!root || !root.Storage || !root.Storage.prototype) return;
+    var storageProto = root.Storage.prototype;
+    if (storageProto.__qdynamicsLangShim) return;
+    var originalGet = storageProto.getItem;
+    var originalSet = storageProto.setItem;
+    if (typeof originalGet !== "function" || typeof originalSet !== "function") return;
+    function shimKey(k) {
+      if (k !== "kamra-lang") return k;
+      var path = "";
+      if (root.location) path = root.location.pathname || "";
+      if (isGuestLangDisplayPath(path)) return "kamra-guest-lang";
+      return k;
+    }
+    storageProto.getItem = function (k) { return originalGet.call(this, shimKey(k)); };
+    storageProto.setItem = function (k, v) { return originalSet.call(this, shimKey(k), v); };
+    storageProto.__qdynamicsLangShim = true;
+  }
+
   function install(root) {
     if (!root || !root.document || !root.history) return;
+    if (typeof root.history.pushState !== "function" || typeof root.history.replaceState !== "function") return;
     if (root.__qdynamicsAliasInstalled) return;
     root.__qdynamicsAliasInstalled = true;
 
@@ -100,13 +146,16 @@
     var originalReplace = historyObj.replaceState;
     var restoring = false;
     var ready = false;
+    var translating = true;
+    var failed = false;
 
     function currentUrl() {
       return locationObj.pathname + (locationObj.search || "") + (locationObj.hash || "");
     }
 
     function replaceVisible(mapper) {
-      if (restoring) return;
+      if (restoring || !translating || failed) return;
+      if (typeof originalReplace !== "function") return;
       var next = buildUrl({ path: locationObj.pathname, search: locationObj.search || "", hash: locationObj.hash || "" }, mapper);
       if (next !== currentUrl()) {
         restoring = true;
@@ -116,15 +165,17 @@
     }
 
     function showInternal() {
+      if (!translating || failed) return;
       replaceVisible(toInternalPath);
     }
 
     function showDisplay() {
-      if (!ready) return;
+      if (!ready || !translating || failed) return;
       replaceVisible(toDisplayPath);
     }
 
     function scheduleShowDisplay() {
+      if (!translating || failed) return;
       if (typeof root.Promise !== "undefined" && typeof root.Promise.resolve === "function") {
         root.Promise.resolve().then(showDisplay);
       } else {
@@ -134,7 +185,7 @@
 
     historyObj.pushState = function (state, title, url) {
       var nextUrl = url;
-      if (typeof url === "string") nextUrl = rewriteLocation(url, toInternalPath, locationObj.origin);
+      if (translating && !failed && typeof url === "string") nextUrl = rewriteLocation(url, toInternalPath, locationObj.origin);
       var result = originalPush.call(historyObj, state, title, nextUrl);
       if (!restoring) scheduleShowDisplay();
       return result;
@@ -142,30 +193,53 @@
 
     historyObj.replaceState = function (state, title, url) {
       var nextUrl = url;
-      if (typeof url === "string") nextUrl = rewriteLocation(url, toInternalPath, locationObj.origin);
+      if (translating && !failed && typeof url === "string") nextUrl = rewriteLocation(url, toInternalPath, locationObj.origin);
       var result = originalReplace.call(historyObj, state, title, nextUrl);
       if (!restoring) scheduleShowDisplay();
       return result;
     };
 
     root.addEventListener("popstate", function () {
+      if (!translating || failed) return;
       showInternal();
       root.setTimeout(showDisplay, 0);
     }, true);
 
+    var originalOpen = root.open;
+    if (typeof originalOpen === "function") {
+      root.open = function (url, target, features) {
+        var nextUrl = url;
+        if (guestAliasOn() && translating && !failed && typeof url === "string") {
+          var parsedOpen = parseUrl(url, locationObj.origin);
+          if (parsedOpen && (isGuestInternalPath(parsedOpen.path) || isGuestDisplayPath(parsedOpen.path))) {
+            var internalOpen = toInternalPath(parsedOpen.path);
+            nextUrl = buildUrl({ path: toDisplayPath(internalOpen), search: parsedOpen.search, hash: parsedOpen.hash }, function (p) { return p; });
+          }
+        }
+        if (arguments.length === 0) return originalOpen.call(root);
+        if (arguments.length === 1) return originalOpen.call(root, nextUrl);
+        if (arguments.length === 2) return originalOpen.call(root, nextUrl, target);
+        return originalOpen.call(root, nextUrl, target, features);
+      };
+    }
+
+    installGuestLangShim(root);
+
     function rewriteAnchor(anchor) {
+      if (!translating || failed) return;
       if (!anchor || !anchor.getAttribute) return;
       var href = anchor.getAttribute("href");
       if (!href) return;
       var parsed = parseUrl(href, locationObj.origin);
       if (!parsed) return;
       if (!(parsed.path === internalBase || parsed.path.indexOf(internalBase + "/") === 0)) return;
-      if (isGuestInternalPath(parsed.path)) return;
+      if (isGuestInternalPath(parsed.path) && !guestAliasOn()) return;
       var next = buildUrl(parsed, toDisplayPath);
       if (next !== href) anchor.setAttribute("href", next);
     }
 
     function processNode(node) {
+      if (!translating || failed) return;
       if (!node || node.nodeType !== 1) return;
       if (node.tagName === "A") rewriteAnchor(node);
       if (!node.querySelectorAll) return;
@@ -187,6 +261,7 @@
     }
 
     function queue(records) {
+      if (!translating || failed) return;
       for (var i = 0; i < records.length; i++) {
         var added = records[i].addedNodes || [];
         for (var j = 0; j < added.length; j++) {
@@ -200,44 +275,90 @@
     }
 
     function startObserver() {
-      if (!doc.documentElement || typeof root.MutationObserver === "undefined") return;
+      if (!translating || failed || !doc.documentElement || typeof root.MutationObserver === "undefined") return;
       var obs = new root.MutationObserver(queue);
       obs.observe(doc.documentElement, { childList: true, subtree: true });
     }
 
+    function hasRenderedContent(node) {
+      if (!node || !node.childNodes) return false;
+      for (var i = 0; i < node.childNodes.length; i++) {
+        var child = node.childNodes[i];
+        if (!child) continue;
+        if (child.nodeType === 8) continue;
+        if (child.nodeType === 3 && (!child.nodeValue || !child.nodeValue.trim())) continue;
+        return true;
+      }
+      return false;
+    }
+
+    function scheduleCallback(callback) {
+      if (typeof root.requestAnimationFrame === "function") {
+        root.requestAnimationFrame(callback);
+      } else if (typeof root.setTimeout === "function") {
+        root.setTimeout(callback, 0);
+      } else {
+        callback();
+      }
+    }
+
+    function restoreInternal() {
+      if (typeof originalReplace !== "function") return;
+      var rest = (locationObj.pathname || "") + (locationObj.search || "") + (locationObj.hash || "");
+      var next = toInternalPath(rest);
+      restoring = true;
+      originalReplace.call(historyObj, historyObj.state, "", next);
+      restoring = false;
+    }
+
+    function failSafe() {
+      if (failed) return;
+      failed = true;
+      ready = false;
+      translating = false;
+      root.__qdynamicsAliasFailed = true;
+      root.__qdynamicsAliasTranslating = false;
+      root.__qdynamicsAliasReady = false;
+      restoreInternal();
+    }
+
     function markReady() {
+      if (!translating || failed || ready) return;
+      var rootNode = doc.getElementById("root");
+      if (!hasRenderedContent(rootNode)) {
+        failSafe();
+        return;
+      }
       ready = true;
+      root.__qdynamicsAliasReady = true;
       showDisplay();
       processNode(doc.documentElement || doc.body);
     }
 
     function awaitMount(rootNode, callback) {
-      if (rootNode.childNodes && rootNode.childNodes.length > 0) {
-        if (typeof root.requestAnimationFrame === "function") {
-          root.requestAnimationFrame(callback);
-        } else {
-          root.setTimeout(callback, 0);
-        }
+      if (!rootNode) {
+        scheduleCallback(callback);
+        return;
+      }
+      if (hasRenderedContent(rootNode)) {
+        scheduleCallback(callback);
+        return;
+      }
+      if (typeof root.MutationObserver !== "function") {
+        if (typeof root.setTimeout === "function") root.setTimeout(callback, 3000);
+        else callback();
         return;
       }
       var obs = new root.MutationObserver(function () {
-        if (rootNode.childNodes && rootNode.childNodes.length > 0) {
+        if (hasRenderedContent(rootNode)) {
           obs.disconnect();
-          if (typeof root.requestAnimationFrame === "function") {
-            root.requestAnimationFrame(callback);
-          } else {
-            root.setTimeout(callback, 0);
-          }
+          scheduleCallback(callback);
         }
       });
-      obs.observe(rootNode, { childList: true });
+      obs.observe(rootNode, { childList: true, subtree: true });
       root.setTimeout(function () {
         obs.disconnect();
-        if (typeof root.requestAnimationFrame === "function") {
-          root.requestAnimationFrame(callback);
-        } else {
-          root.setTimeout(callback, 0);
-        }
+        scheduleCallback(callback);
       }, 3000);
     }
 
@@ -261,11 +382,12 @@
       obs.observe(doc.documentElement, { childList: true, subtree: true });
       root.setTimeout(function () {
         obs.disconnect();
-        awaitMount(doc.getElementById("root") || doc.body, callback);
+        awaitMount(doc.getElementById("root"), callback);
       }, 3000);
     }
 
     function boot() {
+      if (failed) return;
       showInternal();
       startObserver();
       awaitRoot(markReady);

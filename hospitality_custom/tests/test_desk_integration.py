@@ -256,7 +256,7 @@ class DeskIntegrationTests(unittest.TestCase):
         d.serve_kamra_at_desk()
 
         self.request("/qdynamics-hospitality/book")
-        self.assertRedirect(d.serve_kamra_at_desk, "/kamra/book")
+        d.serve_kamra_at_desk()
 
         self.request("/kamra/book")
         d.serve_kamra_at_desk()
@@ -344,11 +344,11 @@ class DeskIntegrationTests(unittest.TestCase):
             ("/desk/kamra/today", "", d.DISPLAY_BASE + "/today"),
             ("/desk/kamra/today", "x=1", d.DISPLAY_BASE + "/today?x=1"),
             ("/qdynamics-hospitality/reservations", "", None),
-            ("/qdynamics-hospitality/book", "", "/kamra/book"),
-            ("/qdynamics-hospitality/stay/abc", "", "/kamra/stay/abc"),
-            ("/qdynamics-hospitality/checkin/tok", "", "/kamra/checkin/tok"),
-            ("/qdynamics-hospitality/hk", "", "/kamra/hk"),
-            ("/qdynamics-hospitality/update-password", "", "/kamra/update-password"),
+            ("/qdynamics-hospitality/book", "", None),
+            ("/qdynamics-hospitality/stay/abc", "", None),
+            ("/qdynamics-hospitality/checkin/tok", "", None),
+            ("/qdynamics-hospitality/hk", "", None),
+            ("/qdynamics-hospitality/update-password", "", None),
             ("/qdynamics-hospitality", "", None),
             ("/kamra/book", "", None),
             ("/kamra", "", None),
@@ -369,7 +369,7 @@ class DeskIntegrationTests(unittest.TestCase):
                      "/qdynamics-hospitality/checkin", "/qdynamics-hospitality/hk",
                      "/qdynamics-hospitality/update-password"]:
             self.request(path)
-            self.assertRedirect(d.serve_kamra_at_desk, path.replace(d.DISPLAY_BASE, d.INTERNAL_BASE))
+            d.serve_kamra_at_desk()
 
     def test_injection_on_display_prefix(self):
         html = '<html><head><title>Kamra PMS</title></head><body><div id="root"></div></body></html>'
@@ -389,7 +389,7 @@ class DeskIntegrationTests(unittest.TestCase):
     def test_constants(self):
         self.assertEqual(d.INTERNAL_BASE, "/kamra")
         self.assertEqual(d.DISPLAY_BASE, "/qdynamics-hospitality")
-        self.assertEqual(d.tested_kamra_version(), "2.8.3")
+        self.assertEqual(d.tested_kamra_version(), "2.8.4")
 
     def test_versions_table_matches_constant(self):
         deployment = Path(__file__).resolve().parents[2] / "DEPLOYMENT.md"

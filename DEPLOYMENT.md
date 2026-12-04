@@ -10,14 +10,26 @@ updates arrive with a plain `git pull` and never conflict.
 | --- | --- | --- |
 | Frappe | v16 | bench source (`frappe/__init__.py`) |
 | payments | v16 line | `bench get-app https://github.com/frappe/payments --branch version-16` (branch existence via `git ls-remote --heads` UNTESTED, network may not allow) |
-| kamra | v2.8.3 | `apps/kamra/kamra/__init__.py` |
+| kamra | v2.8.4 verified; v2.8.3 minimum tested; supported `>=2.8.3,<3.0.0`; newer in-range provisional | `apps/kamra/kamra/__init__.py` |
 | hospitality_custom | v0.1.0 | `https://github.com/VaibhavHirgond/Hospitality-Custom-app`, tag `v0.1.0` to be created by the maintainer after a clean-bench rehearsal |
 | custom_login | optional | provides the branded `/login` page; not required |
 
-The single tested Kamra version constant is `tested_kamra_version()` in
-`hospitality_custom/desk_integration.py` (`2.8.3`). `hooks.py` and
-`pyproject.toml` do not duplicate it. A unit test fails if the Approved versions
-table above disagrees with it.
+Compatibility constants live only in `hospitality_custom/compat.py`:
+`TESTED_KAMRA_VERSION=2.8.4` (highest tested) and
+`MINIMUM_KAMRA_VERSION=2.8.3`, supported major `2`, range `>=2.8.3,<3.0.0`.
+`tested_kamra_version()` reads the tested constant. `hooks.py` and
+`pyproject.toml` do not duplicate it. `test_versions_table_matches_constant`
+checks the Approved versions table.
+Run `bench --site erpnext.localhost execute hospitality_custom.compat.report`.
+The report prints installed Kamra, range, tested version, `supported`,
+`provisional`, or `unsupported`, all structural probes, and both switches.
+A version in range above tested is provisional and logs once per process; it
+keeps the alias. Unsupported/unparsable versions or any failed read-only
+structural probe disables only the alias. Probes inspect Kamra hooks route,
+`kamra/www/kamra.py`, built `index.html`, root element and module script; results
+are cached per process per file mtime. Branding is unaffected. The client has a
+bounded mount safety net that restores `/kamra`, stops translation and leaves
+anchors alone if no app renders.
 
 ## Get-app commands
 
@@ -78,7 +90,7 @@ Frappe v16 runs on Python 3.10+. No syntax newer than 3.10 is used.
 bench init frappe-bench
 cd frappe-bench
 bench get-app https://github.com/frappe/payments --branch version-16
-bench get-app https://github.com/kamrapms/kamra --branch v2.8.3
+bench get-app https://github.com/kamrapms/kamra --branch v2.8.4
 bench get-app https://github.com/VaibhavHirgond/Hospitality-Custom-app --branch version-16
 bench new-site erpnext.localhost
 bench --site erpnext.localhost install-app payments
@@ -162,9 +174,47 @@ effect after `clear-cache` and a web restart.
 | Switch | Disables when | Enabled when (default) | Effect |
 | --- | --- | --- | --- |
 | `disable_hospitality_branding` | `1`, `"1"`, `true`, `"true"`, `yes`, `"on"` | `0`, `"0"`, `false`, `"false"`, `""`, `"no"`, `"off"`, or unset | Turns the whole app off, including the alias. |
-| `hospitality_url_alias` | `0`, `"0"`, `false`, `"false"`, `""`, `"no"`, `"off"` | unset or any other value | Turns off only the alias, translator and redirects to the new prefix; branding stays. |
+| `hospitality_url_alias` | `0`, `"0"`, `false`, `"false"`, `""`, `"no"`, `"off"` | unset or any other value | Turns off only the alias, translator and redirects to the new prefix; branding stays. Disabling it also disables the guest alias. |
+| `hospitality_guest_alias` | `0`, `"0"`, `false`, `"false"`, `""`, `"no"`, `"off"` (case-insensitive; `None` counts as off) | unset or any other value (`GUEST_ALIAS_DEFAULT=True`) | Turns off only the guest alias; guest `/qdynamics-hospitality/<guest>` `302`s to `/kamra/<guest>`, translator does nothing on guest, `/kamra/...` unchanged. Only when staff alias on + `supported`/`provisional` + all probes. `disable_hospitality_branding` + `hospitality_url_alias` off also disable it. |
 
-`disable_hospitality_branding` is a disable flag: `1`, `"1"`, `true`, `"true"`, `yes`, `"on"` disable the whole app (including the alias); `0`, `"0"`, `false`, `"false"`, `""`, `"no"`, `"off"`, or unset keep the app enabled. `hospitality_url_alias` turns off only the alias: `0`, `"0"`, `false`, `"false"`, `""`, `"no"`, `"off"` disable the alias; unset or any other value keeps the alias on.
+`disable_hospitality_branding` is a disable flag: `1`, `"1"`, `true`, `"true"`, `yes`, `"on"` disable the whole app (including the alias); `0`, `"0"`, `false`, `"false"`, `""`, `"no"`, `"off"`, or unset keep the app enabled. `hospitality_url_alias` turns off only the alias: `0`, `"0"`, `false`, `"false"`, `""`, `"no"`, `"off"` disable the alias; unset or any other value keeps the alias on. `hospitality_guest_alias` off-values `0`,`"0"`,`false`,`"false"`,`""`,`None`,`"no"`,`"off"` (case-insensitive) turn off only guest aliasing. `set-config` reads `frappe/installer.py::update_site_config`: `"0"`→`0`, `"1"`→`1`, `"false"`→`false`, `"true"`→`true`, `"None"` removes key, `--parse` uses `ast.literal_eval`. Exact commands: `bench --site erpnext.localhost set-config hospitality_guest_alias 0`, `... hospitality_guest_alias false`, `... hospitality_guest_alias off`, `... hospitality_guest_alias no`, `... hospitality_guest_alias ""`, `... hospitality_guest_alias None`, re-enable `... hospitality_guest_alias 1`, `... hospitality_guest_alias true`, `... hospitality_guest_alias None`, then `clear-cache` + `clear-website-cache` + restart. Not run here.
+
+## Safe Kamra upstream update
+
+`scripts/update_kamra.sh` is bash-only, uses `set -u`, prints PASS/FAIL, exits
+non-zero on first failure, never restarts or stops any process, never runs
+`bench build`, `git add`, commit, stash, reset, restore, clean, or migrate
+automatically. Only `git pull upstream main --ff-only` can change `apps/kamra`.
+
+```
+bash apps/hospitality_custom/scripts/update_kamra.sh ~/frappe-v16/frappe-bench erpnext.localhost http://127.0.0.1:8000 --dry-run
+bash apps/hospitality_custom/scripts/update_kamra.sh ~/frappe-v16/frappe-bench erpnext.localhost http://127.0.0.1:8000
+```
+
+Arguments are optional: bench path (default `~/frappe-v16/frappe-bench`), site
+(default `erpnext.localhost`), base URL. `--dry-run` prints every step and
+writes/runs nothing. Real mode:
+1. Refuse tracked Kamra modifications; print found changes. Untracked Kamra
+   files are allowed and shown by `git status`, never removed.
+2. Print installed Kamra version and branch.
+3. `bench --site <site> backup` (database only); print backup file names.
+4. `git -C apps/kamra fetch upstream --tags`; print `git tag --sort=-v:refname | head`, newest release tags, and tag checkout would move to.
+5. Ask terminal confirmation; `git -C apps/kamra pull upstream main --ff-only`; print new version.
+6. Compare `apps/kamra/kamra/patches.txt` before/after. Print **migrate needed** and `bench --site <site> migrate`, or **no new patches**. See patches in `[pre_model_sync]` and `[post_model_sync]`; pending patches are those without `Patch Log` `skipped=0`, and `frappe.modules.patch_handler.get_all_patches` lists all. **Run `bench --site <site> migrate` yourself only when needed.**
+7. Print restart instruction, no restart: `Ctrl+C` then `bench start`, or production commands above.
+8. `bench --site <site> execute hospitality_custom.compat.report`; `scripts/verify_deployment.sh <base-url>` if supplied.
+
+Afterwards restart bench, clear caches, hard reload, and re-run tests. **Never
+run a plain `bench build` for Kamra; upstream ships prebuilt frontend.**
+`apps/kamra` updates are allowed only by the explicit fast-forward pull above;
+nothing else edits it. `bench --site <site> migrate` is a separate user step,
+not executed by this helper. `--dry-run` does not fetch, copy, create, remove,
+backup, pull, migrate, restart, or verify anything that writes.
+
+Validated with `bash -n` and `shellcheck` when installed. `--dry-run` is tested;
+**UNTESTED real upstream pull and production supervisor modes** are not executed
+by this app's verification. Pending-patch display is based on Frappe
+`frappe/modules/patch_handler.py`; no migration was run.
 
 ## Safe upgrade procedure
 
@@ -227,8 +277,9 @@ Open `http://<site>/qdynamics-hospitality`:
 7. Open `/desk/kamra`; it redirects to `/qdynamics-hospitality`.
 8. Click the Desk tile "Hospitality" (Q logo); it opens in the same tab.
 9. Sign out and sign in again; branding and alias persist.
-10. Public pages under `/kamra` (for example `/kamra/book`) still work unchanged.
+10. Public pages under `/kamra` (for example `/kamra/book`) still work unchanged with no redirect; with guest alias on `/kamra/book`... shows `/qdynamics-hospitality/book`, and `/qdynamics-hospitality/book`... serves the same page; old `/kamra/book/<checkin>/<checkout>/<adults>/<children>` renders identically (no real booking).
+10a. Guest pages under `/qdynamics-hospitality` (book/stay/checkin/hk/update-password + `/book/<checkin>/<checkout>/<adults>/<children>`) render, keep address at new prefix, hover/copy-link `/qdynamics...`, Back/Forward, reload deep, language + `dir`, no alias JS errors; `hospitality_guest_alias 0` returns `302` to `/kamra`; excluded `GUEST_ALIAS_EXCLUDED_ROUTES` `302`; `/qdynamics-hospitalityx` not aliased; server `/kamra` links unchanged; canonical `/kamra`; Booking Engine Console "Preview Page" (`/book`, `target=_blank`) opens `/qdynamics-hospitality/book` in a new tab; housekeeping `/hk` aliased; never submit real booking.
 11. Check phone width; layout is unchanged.
 12. Open the browser console; no errors.
-13. Open the Housekeeping app; unchanged.
+13. Open the Housekeeping app; housekeeping `/hk` under `/qdynamics-hospitality/hk` renders the same; `/kamra/hk` still works.
 14. Sign in as a non-admin staff user who cannot open the Desk; the Kamra screens still open under `/qdynamics-hospitality`.

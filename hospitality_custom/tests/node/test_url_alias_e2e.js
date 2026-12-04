@@ -23,15 +23,14 @@ function setup(url) {
 
 var passed = 0;
 var failed = 0;
-async function check(name, fn) {
-  try {
-    await fn();
+function check(name, fn) {
+  return Promise.resolve().then(fn).then(function () {
     passed = passed + 1;
     console.log("PASS " + name);
-  } catch (e) {
+  }, function (e) {
     failed = failed + 1;
     console.log("FAIL " + name + ": " + e.message);
-  }
+  });
 }
 
 (async function () {

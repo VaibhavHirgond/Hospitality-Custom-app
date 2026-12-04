@@ -7,6 +7,8 @@ import frappe
 from werkzeug.exceptions import HTTPException
 from werkzeug.utils import redirect
 
+from hospitality_custom import compat
+
 PUBLIC_DIR = Path(__file__).resolve().parent / "public"
 INTERNAL_BASE = "/kamra"
 DISPLAY_BASE = "/qdynamics-hospitality"
@@ -16,11 +18,13 @@ ICON_LINK_PATTERN = re.compile(r'<link[^>]+rel=["\'](?:[^"\']*icon[^"\']*)["\'][
 TITLE_PATTERN = re.compile(r"(<title[^>]*>)(.*?)(</title>)", re.IGNORECASE | re.DOTALL)
 OFF_VALUES = {0, "0", False, "false", "", None, "no", "off"}
 DISABLE_VALUES = {1, "1", True, "true", "yes", "on"}
+GUEST_ALIAS_DEFAULT = True
+GUEST_ALIAS_EXCLUDED_ROUTES = ()
 _KAMRA_VERSION_WARNED = False
 
 
 def tested_kamra_version():
-	return "2.8.3"
+	return compat.TESTED_KAMRA_VERSION
 
 
 @lru_cache(maxsize=1)
@@ -107,6 +111,13 @@ def alias_disabled():
 	return config_off(conf, "hospitality_url_alias")
 
 
+def guest_alias_disabled():
+	conf = getattr(frappe.local, "conf", None)
+	if not GUEST_ALIAS_DEFAULT:
+		return True
+	return config_off(conf, "hospitality_guest_alias")
+
+
 def _log_exception(title):
 	try:
 		frappe.logger(__name__).exception(title)
@@ -119,33 +130,48 @@ def check_kamra_version():
 	if _KAMRA_VERSION_WARNED:
 		return
 	_KAMRA_VERSION_WARNED = True
-	try:
-		from kamra import __version__
-	except Exception:
+	mode = compat.kamra_version_mode()
+	if mode == "supported":
 		return
-	if __version__ != tested_kamra_version():
-		try:
-			frappe.logger(__name__).warning(
-				"hospitality_custom tested with Kamra %s; installed %s",
-				tested_kamra_version(),
-				__version__,
-			)
-		except Exception:
-			pass
+	installed = compat.installed_kamra_version()
+	if mode == "provisional":
+		message = "hospitality_custom provisional Kamra support; tested with Kamra %s; installed %s"
+	else:
+		message = "hospitality_custom tested with Kamra %s; installed %s; supported range %s"
+	try:
+		if mode == "provisional":
+			frappe.logger(__name__).warning(message, tested_kamra_version(), installed)
+		else:
+			frappe.logger(__name__).warning(message, tested_kamra_version(), installed, compat.SUPPORTED_KAMRA_RANGE)
+	except Exception:
+		pass
 
 
 def kamra_version_compatible():
-	try:
-		from kamra import __version__
-	except Exception:
-		return True
-	return __version__ == tested_kamra_version()
+	return compat.kamra_version_compatible()
 
 
 def alias_enabled_for_request():
 	if branding_disabled() or alias_disabled():
 		return False
 	return kamra_version_compatible()
+
+
+def is_guest_alias_excluded(path):
+	rest = path[len(INTERNAL_BASE):] if path.startswith(INTERNAL_BASE) else path
+	rest = rest[len(DISPLAY_BASE):] if rest.startswith(DISPLAY_BASE) else rest
+	if not rest.startswith("/"):
+		rest = "/" + rest
+	for prefix in GUEST_ALIAS_EXCLUDED_ROUTES:
+		if rest == prefix or rest.startswith(prefix + "/"):
+			return True
+	return False
+
+
+def guest_alias_enabled_for_request():
+	if not alias_enabled_for_request():
+		return False
+	return not guest_alias_disabled()
 
 
 def desk_theme_value():
@@ -216,6 +242,34 @@ def internal_path_for(path):
 	return path
 
 
+NOINDEX_META_PATTERN = re.compile(r'<meta\s+name="robots"\s+content="noindex"\s*/?>', re.IGNORECASE)
+
+
+def _apply_guest_seo(html, internal_path):
+	try:
+		from kamra.www.kamra import _with_meta
+	except Exception:
+		_log_exception("hospitality_custom kamra _with_meta import failed")
+		return html
+	cleaned = NOINDEX_META_PATTERN.sub("", html)
+	try:
+		result = _with_meta(cleaned, internal_path)
+	except Exception:
+		_log_exception("hospitality_custom guest seo failed")
+		return html
+	if not isinstance(result, str):
+		return html
+	if "<link rel=\"canonical\"" not in result and "</head>" in result:
+		try:
+			from frappe.utils import get_url
+			from html import escape
+			canonical = escape(get_url(internal_path), quote=True)
+			result = result.replace("</head>", '<link rel="canonical" href="' + canonical + '" /></head>', 1)
+		except Exception:
+			_log_exception("hospitality_custom guest canonical failed")
+	return result
+
+
 def redirect_target_for_kamra_path(path):
 	if alias_enabled_for_request() and not is_kamra_guest_path(path):
 		return display_path_for(path)
@@ -242,7 +296,11 @@ def serve_kamra_at_desk():
 			base = redirect_target_for_kamra_path(INTERNAL_BASE)
 			location = base + path[len("/desk/kamra"):]
 		elif is_display_path(path):
-			if is_display_guest_path(path) or not alias_enabled_for_request():
+			if not alias_enabled_for_request():
+				location = internal_path_for(path)
+			elif is_display_guest_path(path):
+				if guest_alias_enabled_for_request() and not is_guest_alias_excluded(path):
+					return
 				location = internal_path_for(path)
 			else:
 				return
@@ -283,7 +341,10 @@ def add_kamra_assets(response, request, **kwargs):
 	try:
 		path = request.path
 		is_kamra = is_kamra_path(path)
-		is_display = is_display_path(path) and alias_enabled_for_request() and not is_display_guest_path(path)
+		alias_on = alias_enabled_for_request()
+		guest_on = guest_alias_enabled_for_request()
+		is_display_guest = is_display_path(path) and is_display_guest_path(path)
+		is_display = is_display_path(path) and alias_on and (not is_display_guest or (guest_on and not is_guest_alias_excluded(path)))
 		is_desk_kamra = path == "/desk/kamra" or path.startswith("/desk/kamra/")
 		is_login = path == "/login"
 		is_kamra_page = is_kamra or is_display
@@ -333,10 +394,16 @@ def add_kamra_assets(response, request, **kwargs):
 		new_html = html
 		if is_kamra_page:
 			check_kamra_version()
+			internal_path = internal_path_for(path)
+			is_guest_page = is_kamra_guest_path(internal_path)
+			if is_display_guest and guest_on and not is_guest_alias_excluded(path):
+				new_html = _apply_guest_seo(new_html, internal_path)
 			new_html = TITLE_PATTERN.sub(_replace_title, new_html, count=1)
 			alias_script = ""
-			if alias_enabled_for_request() and not is_kamra_guest_path(internal_path_for(path)):
-				alias_script = '<script>window.__qdynamicsAlias=' + '{"internal":"' + INTERNAL_BASE + '","display":"' + DISPLAY_BASE + '"}' + ';</script><script src="' + asset_url("js/url-alias.js") + '"></script>'
+			inject_alias = alias_on and not is_guest_alias_excluded(path) and (not is_guest_page or guest_on)
+			if inject_alias:
+				alias_json = '{"internal":"' + INTERNAL_BASE + '","display":"' + DISPLAY_BASE + '","guest":' + ("true" if guest_on else "false") + '}'
+				alias_script = '<script>window.__qdynamicsAlias=' + alias_json + ';</script><script src="' + asset_url("js/url-alias.js") + '"></script>'
 			new_html = new_html.replace(
 				"<head>",
 				"<head>" + ASSET_MARKER + alias_script + desk_theme_script + style_vars + '<script src="' + asset_url("js/kamra-brand.js") + '"></script>',
